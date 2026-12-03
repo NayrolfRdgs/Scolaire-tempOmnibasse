@@ -6,7 +6,7 @@ Projet : **Scolaire-tempOmnibasse** (Omnibasse, OSI 2027). Mis à jour le 27/11/
 
 | Personne | Ce qu'il fait |
 | --- | --- |
-| **Florian (moi)** | Développement du code, intégration, mesures, dépôt GitHub |
+| **Florian** | Développement du code, intégration, mesures, dépôt GitHub |
 | **Raphaël** | Simulations Simulink, comparaison simulé / mesuré |
 | **Marin** | Sampling, avis technique, réglages du son |
 | **Rayane** | Modélisation 3D, schémas et planches CAO |
