@@ -1,10 +1,18 @@
 // ============================================================
-// TouchGrid.tsx — Grille tactile avec glissement continu fluide inter-frettes
+// TouchGrid.tsx — Grille tactile polyphonique avec glissement continu
 // ============================================================
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TouchEvent as OmniTouchEvent, WsEvent } from '../types'
-import { browserSynth } from '../audioSynthesizer'
+import { browserSynth, SOUND_BANKS } from '../audioSynthesizer'
+import {
+  BANK_CHANGE_EVENT,
+  KonamiDetector,
+  ONE_MORE_TIME_BANK,
+  ONE_MORE_TIME_BPM,
+  ONE_MORE_TIME_SEQUENCE,
+  playSequence,
+} from '../konami'
 
 const SECTIONS = 6
 
@@ -45,28 +53,70 @@ const KEY_MAP: Record<string, { string: number; section: number }> = {
   '8': { string: 0, section: 5 },
 }
 
+const padKey = (string: number, section: number) => `${string}_${section}`
+
+interface PointerNote {
+  string: number
+  section: number
+  pos: number
+  voiceId: string
+}
+
 interface Props {
   sendEvent: (e: WsEvent) => void
   lastMessage: WsEvent | null
 }
 
 export default function TouchGrid({ sendEvent, lastMessage }: Props) {
-  const [activePad, setActivePad] = useState<{ string: number; section: number } | null>(null)
-  const isPointerDownRef = useRef(false)
-  const currentCoordRef = useRef<{ string: number; section: number } | null>(null)
+  const [activePads, setActivePads] = useState<Set<string>>(new Set())
+  const [konamiPlaying, setKonamiPlaying] = useState(false)
+
+  // Un pavé peut être maintenu par plusieurs sources en même temps
+  // (un doigt + une touche clavier + le matériel, par exemple).
+  const heldPadsRef = useRef<Map<string, Set<string>>>(new Map())
+  const pointersRef = useRef<Map<number, PointerNote>>(new Map())
+  const hardwarePadRef = useRef<Map<number, string>>(new Map())
+  const konamiRef = useRef({
+    detector: new KonamiDetector(),
+    stop: null as (() => void) | null,
+  })
+  const konamiDownRef = useRef<Set<string>>(new Set())
+
+  const holdPad = useCallback((key: string, voiceId: string) => {
+    const holders = heldPadsRef.current.get(key) ?? new Set<string>()
+    holders.add(voiceId)
+    heldPadsRef.current.set(key, holders)
+    setActivePads(new Set(heldPadsRef.current.keys()))
+  }, [])
+
+  const releasePad = useCallback((key: string, voiceId: string) => {
+    const holders = heldPadsRef.current.get(key)
+    if (!holders) return
+    holders.delete(voiceId)
+    if (holders.size === 0) heldPadsRef.current.delete(key)
+    setActivePads(new Set(heldPadsRef.current.keys()))
+  }, [])
 
   // Événements reçus depuis le WebSocket (Hardware Pi)
   useEffect(() => {
     if (!lastMessage || lastMessage.type !== 'touch') return
     const ev = lastMessage as OmniTouchEvent
+    const voiceId = `hw:${ev.string}`
+    const key = padKey(ev.string, ev.section)
+
     if (ev.state === 'down' || ev.state === 'move') {
-      setActivePad({ string: ev.string, section: ev.section })
-      browserSynth.noteSlide(ev.string, ev.section + (ev.pos ?? 0.5))
+      const previous = hardwarePadRef.current.get(ev.string)
+      if (previous && previous !== key) releasePad(previous, voiceId)
+      holdPad(key, voiceId)
+      hardwarePadRef.current.set(ev.string, key)
+      browserSynth.noteSlide(ev.string, ev.section + (ev.pos ?? 0.5), voiceId)
     } else {
-      setActivePad(null)
-      browserSynth.noteOff(ev.string)
+      const previous = hardwarePadRef.current.get(ev.string)
+      if (previous) releasePad(previous, voiceId)
+      hardwarePadRef.current.delete(ev.string)
+      browserSynth.noteOff(voiceId)
     }
-  }, [lastMessage])
+  }, [lastMessage, holdPad, releasePad])
 
   // Détection robuste des coordonnées même lors du glissement dans les marges ou entre touches
   const getCellFromPoint = (clientX: number, clientY: number) => {
@@ -100,17 +150,21 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
     return { stringIdx, sectionIdx, pos, fractionalSection: sectionIdx + pos }
   }
 
+  // Chaque doigt a sa propre voix : deux doigts = deux notes qui sonnent ensemble.
   const handlePointerDown = (e: React.PointerEvent) => {
-    isPointerDownRef.current = true
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-
     const cell = getCellFromPoint(e.clientX, e.clientY)
     if (!cell) return
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
 
-    currentCoordRef.current = { string: cell.stringIdx, section: cell.sectionIdx }
-    setActivePad({ string: cell.stringIdx, section: cell.sectionIdx })
-
-    browserSynth.noteOn(cell.stringIdx, cell.fractionalSection)
+    const voiceId = `pointer:${e.pointerId}`
+    pointersRef.current.set(e.pointerId, {
+      string: cell.stringIdx,
+      section: cell.sectionIdx,
+      pos: cell.pos,
+      voiceId,
+    })
+    holdPad(padKey(cell.stringIdx, cell.sectionIdx), voiceId)
+    browserSynth.noteOn(cell.stringIdx, cell.fractionalSection, voiceId)
 
     sendEvent({
       type: 'touch',
@@ -125,22 +179,23 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
   }
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isPointerDownRef.current) return
+    const previous = pointersRef.current.get(e.pointerId)
+    if (!previous) return
 
     const cell = getCellFromPoint(e.clientX, e.clientY)
     if (!cell) return
 
-    const prev = currentCoordRef.current
-
-    // Changement de frette (gauche/droite) ou de corde (haut/bas) en glissant
-    if (!prev || prev.string !== cell.stringIdx || prev.section !== cell.sectionIdx) {
-      if (prev && prev.string !== cell.stringIdx) {
-        browserSynth.noteOff(prev.string)
-      }
-      // noteSlide s'occupe de déclencher la nouvelle frette immédiatement (Omnichord slide)
-      browserSynth.noteSlide(cell.stringIdx, cell.fractionalSection)
-      currentCoordRef.current = { string: cell.stringIdx, section: cell.sectionIdx }
-      setActivePad({ string: cell.stringIdx, section: cell.sectionIdx })
+    if (previous.string !== cell.stringIdx || previous.section !== cell.sectionIdx) {
+      // Changement de frette ou de corde : on déplace la voix de CE doigt seulement.
+      releasePad(padKey(previous.string, previous.section), previous.voiceId)
+      holdPad(padKey(cell.stringIdx, cell.sectionIdx), previous.voiceId)
+      pointersRef.current.set(e.pointerId, {
+        string: cell.stringIdx,
+        section: cell.sectionIdx,
+        pos: cell.pos,
+        voiceId: previous.voiceId,
+      })
+      browserSynth.noteOn(cell.stringIdx, cell.fractionalSection, previous.voiceId)
 
       sendEvent({
         type: 'touch',
@@ -154,7 +209,8 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
       })
     } else {
       // Glissement continu à l'intérieur de la même touche
-      browserSynth.noteSlide(cell.stringIdx, cell.fractionalSection)
+      pointersRef.current.set(e.pointerId, { ...previous, pos: cell.pos })
+      browserSynth.noteSlide(cell.stringIdx, cell.fractionalSection, previous.voiceId)
 
       sendEvent({
         type: 'touch',
@@ -169,40 +225,140 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
     }
   }
 
-  const handlePointerUp = () => {
-    if (!isPointerDownRef.current) return
-    isPointerDownRef.current = false
+  const handlePointerUp = (e: React.PointerEvent) => {
+    const previous = pointersRef.current.get(e.pointerId)
+    if (!previous) return
+    pointersRef.current.delete(e.pointerId)
 
-    if (currentCoordRef.current) {
-      browserSynth.noteOff(currentCoordRef.current.string)
-      sendEvent({
-        type: 'touch',
-        state: 'up',
-        string: currentCoordRef.current.string,
-        section: currentCoordRef.current.section,
-        pos: 0.5,
-        pressure: 0.0,
-        source: 'simulator',
-        t: Date.now() / 1000,
-      })
-      currentCoordRef.current = null
-    }
-
-    setActivePad(null)
+    browserSynth.noteOff(previous.voiceId)
+    releasePad(padKey(previous.string, previous.section), previous.voiceId)
+    sendEvent({
+      type: 'touch',
+      state: 'up',
+      string: previous.string,
+      section: previous.section,
+      pos: previous.pos,
+      pressure: 0.0,
+      source: 'simulator',
+      t: Date.now() / 1000,
+    })
   }
 
-  // Clavier
+  // Clavier + easter egg « Code Konami »
   useEffect(() => {
     const pressed = new Set<string>()
+    const state = konamiRef.current
+
+    // Un "appui" virtuel : même chemin que la souris / le clavier.
+    const virtualDown = (string: number, section: number, voiceId: string) => {
+      browserSynth.noteOn(string, section + 0.5, voiceId)
+      holdPad(padKey(string, section), voiceId)
+      sendEvent({
+        type: 'touch', state: 'down', string, section,
+        pos: 0.5, pressure: 1.0, source: 'simulator', t: Date.now() / 1000,
+      })
+    }
+
+    const virtualUp = (string: number, section: number, voiceId: string) => {
+      browserSynth.noteOff(voiceId)
+      releasePad(padKey(string, section), voiceId)
+      sendEvent({
+        type: 'touch', state: 'up', string, section,
+        pos: 0.5, pressure: 0.0, source: 'simulator', t: Date.now() / 1000,
+      })
+    }
+
+    const releaseKonamiPads = () => {
+      for (const key of konamiDownRef.current) {
+        const [string, section] = key.split('_').map(Number)
+        virtualUp(string, section, `konami:${key}`)
+      }
+      konamiDownRef.current.clear()
+    }
+
+    const stopKonami = () => {
+      if (state.stop) {
+        state.stop()
+        state.stop = null
+      }
+      releaseKonamiPads()
+      setKonamiPlaying(false)
+    }
+
+    const triggerKonami = () => {
+      stopKonami()
+
+      // Le code change de sample et "clique" les pavés tout seul.
+      const previousCutoff = browserSynth.filterCutoff
+      browserSynth.setBank(ONE_MORE_TIME_BANK)
+      window.dispatchEvent(new CustomEvent(BANK_CHANGE_EVENT, { detail: ONE_MORE_TIME_BANK }))
+
+      const bankIdx = SOUND_BANKS.findIndex(b => b.id === ONE_MORE_TIME_BANK)
+      if (bankIdx >= 0) {
+        sendEvent({
+          type: 'pot', id: 'bank',
+          value: bankIdx / Math.max(1, SOUND_BANKS.length - 1),
+          source: 'simulator', t: Date.now() / 1000,
+        })
+      }
+
+      pressed.clear()
+      setKonamiPlaying(true)
+
+      state.stop = playSequence(
+        ONE_MORE_TIME_SEQUENCE,
+        ONE_MORE_TIME_BPM,
+        (pads, index) => {
+          releaseKonamiPads()
+          const next = new Set<string>()
+          for (const [string, section] of pads) {
+            const key = padKey(string, section)
+            next.add(key)
+            konamiDownRef.current.add(key)
+            virtualDown(string, section, `konami:${key}`)
+          }
+
+          // Faux effet "wah-wah" synchronisé, comme le pédale du morceau.
+          browserSynth.setFilter(0.45 + 0.3 * Math.abs(Math.sin(index * Math.PI / 4)))
+        },
+        () => {
+          state.stop = null
+          stopKonami()
+          const restored = Math.log(previousCutoff / 150) / Math.log(60)
+          browserSynth.setFilter(Math.max(0, Math.min(1, restored)))
+        },
+        250,
+      )
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return
       const k = e.key.toLowerCase()
+      if (k.startsWith('arrow')) e.preventDefault()
+
+      // Ne pas voler les flèches / lettres quand on écrit dans un champ.
+      const target = e.target as HTMLElement | null
+      if (target && (
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable
+      )) return
+
+      const result = state.detector.push(k)
+      if (result === 'matched') {
+        triggerKonami()
+        return
+      }
+      if (state.stop) return
+
       const mapping = KEY_MAP[k]
+      // Pas de `setActivePad` global : chaque touche garde sa propre voix.
       if (mapping && !pressed.has(k)) {
         pressed.add(k)
-        setActivePad({ string: mapping.string, section: mapping.section })
-        browserSynth.noteOn(mapping.string, mapping.section + 0.5)
+        const voiceId = `key:${k}`
+        holdPad(padKey(mapping.string, mapping.section), voiceId)
+        browserSynth.noteOn(mapping.string, mapping.section + 0.5, voiceId)
         sendEvent({
           type: 'touch',
           state: 'down',
@@ -219,30 +375,54 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
     const onKeyUp = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
       const mapping = KEY_MAP[k]
-      if (mapping) {
-        pressed.delete(k)
-        setActivePad(null)
-        browserSynth.noteOff(mapping.string)
+      if (!mapping) return
+      pressed.delete(k)
+      const voiceId = `key:${k}`
+      releasePad(padKey(mapping.string, mapping.section), voiceId)
+      browserSynth.noteOff(voiceId)
+      sendEvent({
+        type: 'touch',
+        state: 'up',
+        string: mapping.string,
+        section: mapping.section,
+        pos: 0.5,
+        pressure: 0.0,
+        source: 'simulator',
+        t: Date.now() / 1000,
+      })
+    }
+
+    // Si la fenêtre perd le focus, on relâche tout pour éviter les notes bloquées.
+    const onBlur = () => {
+      for (const k of Array.from(pressed)) {
+        const mapping = KEY_MAP[k]
+        if (!mapping) continue
+        const voiceId = `key:${k}`
+        releasePad(padKey(mapping.string, mapping.section), voiceId)
+        browserSynth.noteOff(voiceId)
         sendEvent({
-          type: 'touch',
-          state: 'up',
-          string: mapping.string,
-          section: mapping.section,
-          pos: 0.5,
-          pressure: 0.0,
-          source: 'simulator',
-          t: Date.now() / 1000,
+          type: 'touch', state: 'up', string: mapping.string, section: mapping.section,
+          pos: 0.5, pressure: 0.0, source: 'simulator', t: Date.now() / 1000,
         })
       }
+      pressed.clear()
+      releaseKonamiPads()
     }
 
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+      if (state.stop) {
+        state.stop()
+        state.stop = null
+      }
+      releaseKonamiPads()
     }
-  }, [sendEvent])
+  }, [sendEvent, holdPad, releasePad])
 
   return (
     <div style={{
@@ -255,12 +435,34 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
       gap: 16,
     }}>
 
-      {/* Surface tactile globale avec glissement continu */}
+      {/* Easter egg — annonce du morceau joué automatiquement */}
+      {konamiPlaying && (
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          padding: '10px 18px',
+          borderRadius: 12,
+          color: '#ffffff',
+          background: 'linear-gradient(90deg, #1e3a8a, #7c3aed, #db2777)',
+          boxShadow: '0 6px 18px rgba(124, 58, 237, 0.25)',
+        }}>
+          <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.1em' }}>🎁 CODE KONAMI</span>
+          <strong style={{ fontSize: 14 }}>Daft Punk — One More Time</strong>
+          <span style={{ fontSize: 11, opacity: 0.9 }}>
+            Sample : {SOUND_BANKS.find(b => b.id === ONE_MORE_TIME_BANK)?.name}
+          </span>
+        </div>
+      )}
+
+      {/* Surface tactile globale avec glissement continu et multi-touch */}
       <div
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onLostPointerCapture={handlePointerUp}
         style={{
           touchAction: 'none',
           cursor: 'grab',
@@ -328,7 +530,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
 
               {/* 6 Pavés tactiles pour cette corde */}
               {Array.from({ length: SECTIONS }, (_, sectionIdx) => {
-                const isActive = activePad?.string === s.id && activePad?.section === sectionIdx
+                const isActive = activePads.has(padKey(s.id, sectionIdx))
 
                 return (
                   <div
@@ -394,6 +596,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
         <span><strong>D2 :</strong> E, R, T, Y, U, I</span>
         <span><strong>A1 :</strong> S, D, F, G, H, J</span>
         <span><strong>E1 :</strong> W, X, C, V, B, N</span>
+        <span title="Essayez, ça vaut le coup 🎁"><strong>Code secret :</strong> ↑↑↓↓←→←→ B A</span>
       </div>
 
     </div>

@@ -2,9 +2,10 @@
 // PotSliders.tsx — Contrôles, Sélecteurs, Volume Booster jusqu'à 200% & Reset
 // ============================================================
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { WsEvent } from '../types'
 import { browserSynth, SOUND_BANKS, KEYS } from '../audioSynthesizer'
+import { BANK_CHANGE_EVENT } from '../konami'
 
 interface Props {
   sendEvent: (e: WsEvent) => void
@@ -17,6 +18,16 @@ export default function PotSliders({ sendEvent }: Props) {
   const [reverb, setReverb] = useState(0.2)
   const [selectedBank, setSelectedBank] = useState('rhodes-mark1')
   const [selectedKey, setSelectedKey] = useState(0)
+
+  // L'easter egg change la banque : on garde le sélecteur synchronisé.
+  useEffect(() => {
+    const onBankChange = (e: Event) => {
+      const bankId = (e as CustomEvent<string>).detail
+      if (SOUND_BANKS.some(b => b.id === bankId)) setSelectedBank(bankId)
+    }
+    window.addEventListener(BANK_CHANGE_EVENT, onBankChange)
+    return () => window.removeEventListener(BANK_CHANGE_EVENT, onBankChange)
+  }, [])
 
   const handleVolumeChange = (val: number) => {
     setVolume(val)

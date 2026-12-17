@@ -11,7 +11,8 @@ export interface SoundBank {
 export const SOUND_BANKS: SoundBank[] = [
   { id: 'rhodes-mark1', name: 'Fender Rhodes Mark I (Réel)', desc: 'Véritable 1977 Stage 73, chaud & boisé' },
   { id: 'rhodes-mark2', name: 'Fender Rhodes Mark II (Réel)', desc: 'Attaque franche, brillance & cloche tine' },
-  { id: 'bass-electric', name: 'Basse Électrique Longue', desc: 'Sustain long & riche en harmoniques' },
+  // Vrais samples de basse électrique (domaine public) : cluesurf/wavebase
+  { id: 'bass-electric', name: 'Basse Électrique (Réelle)', desc: 'Vrais samples de basse, sustain naturel' },
   { id: 'sub-808', name: 'Sub-Basse 808 Longue', desc: 'Basses profondes trap/electro' },
   { id: 'omnichord', name: 'Omnichord Rétro', desc: 'Synthé vintage chaleureux' },
   { id: 'fretless', name: 'Basse Fretless Longue', desc: 'Texture jazz avec vibrato expressif' },
@@ -46,6 +47,10 @@ interface ActiveVoice {
   gainNode: GainNode
 }
 
+// Un appui = une voix. Le clavier utilise `key:<touche>`, le tactile
+// `pointer:<id>`, le matériel `hw:<corde>`. Par défaut, une voix par corde.
+const voiceIdForString = (stringIdx: number) => `string:${stringIdx}`
+
 class BrowserAudioEngine {
   private ctx: AudioContext | null = null
   private masterGain: GainNode | null = null
@@ -54,7 +59,8 @@ class BrowserAudioEngine {
   private compressor: DynamicsCompressorNode | null = null
 
   private sampleBuffers: Map<string, AudioBuffer> = new Map()
-  private activeVoices: Map<number, ActiveVoice> = new Map()
+  // Clé = identifiant d'appui (et non plus seulement la corde) → polyphonie
+  private activeVoices: Map<string, ActiveVoice> = new Map()
 
   public volume: number = 0.6
   public filterCutoff: number = 6000
@@ -170,11 +176,13 @@ class BrowserAudioEngine {
     return base * Math.pow(2, semitones / 12)
   }
 
-  public noteOn(stringIdx: number, fractionalSection: number) {
+  public noteOn(stringIdx: number, fractionalSection: number, voiceId?: string) {
     this.ensureContext()
     if (!this.ctx || !this.masterGain) return
 
-    this.noteOff(stringIdx)
+    const id = voiceId ?? voiceIdForString(stringIdx)
+    // Ne coupe que la voix de cet appui : les autres notes continuent à sonner.
+    this.noteOff(id)
 
     const secIdx = Math.max(0, Math.min(5, Math.floor(fractionalSection)))
     const sampleKey = `${this.currentBank}:${stringIdx}_${secIdx}`
@@ -197,7 +205,7 @@ class BrowserAudioEngine {
       source.connect(voiceGain)
       source.start(now)
 
-      this.activeVoices.set(stringIdx, {
+      this.activeVoices.set(id, {
         stringIdx,
         currentSection: secIdx,
         source,
@@ -226,7 +234,7 @@ class BrowserAudioEngine {
       osc2.start(now)
       subOsc.start(now)
 
-      this.activeVoices.set(stringIdx, {
+      this.activeVoices.set(id, {
         stringIdx,
         currentSection: secIdx,
         osc1,
@@ -237,11 +245,12 @@ class BrowserAudioEngine {
     }
   }
 
-  public noteSlide(stringIdx: number, fractionalSection: number) {
+  public noteSlide(stringIdx: number, fractionalSection: number, voiceId?: string) {
     if (!this.ctx) return
-    const voice = this.activeVoices.get(stringIdx)
+    const id = voiceId ?? voiceIdForString(stringIdx)
+    const voice = this.activeVoices.get(id)
     if (!voice) {
-      this.noteOn(stringIdx, fractionalSection)
+      this.noteOn(stringIdx, fractionalSection, id)
       return
     }
 
@@ -249,7 +258,7 @@ class BrowserAudioEngine {
 
     // Si on change de frette en glissant : déclenche immédiatement la frette suivante
     if (newSecIdx !== voice.currentSection) {
-      this.noteOn(stringIdx, fractionalSection)
+      this.noteOn(stringIdx, fractionalSection, id)
       return
     }
 
@@ -266,8 +275,12 @@ class BrowserAudioEngine {
     }
   }
 
-  public noteOff(stringIdx: number) {
-    const voice = this.activeVoices.get(stringIdx)
+  public noteOff(voiceIdOrString: string | number) {
+    // Un nombre est l'ancien appel "noteOff(corde)" : on garde la compatibilité.
+    const id = typeof voiceIdOrString === 'number'
+      ? voiceIdForString(voiceIdOrString)
+      : voiceIdOrString
+    const voice = this.activeVoices.get(id)
     if (!voice || !this.ctx) return
 
     const now = this.ctx.currentTime
@@ -287,12 +300,12 @@ class BrowserAudioEngine {
       }
     }, 220)
 
-    this.activeVoices.delete(stringIdx)
+    this.activeVoices.delete(id)
   }
 
   public allNotesOff() {
-    for (const stringIdx of Array.from(this.activeVoices.keys())) {
-      this.noteOff(stringIdx)
+    for (const id of Array.from(this.activeVoices.keys())) {
+      this.noteOff(id)
     }
   }
 }

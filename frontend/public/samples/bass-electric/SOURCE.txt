@@ -1,0 +1,9 @@
+Samples de basse électrique réelle — domaine public (100% public domain).
+
+Source : https://github.com/cluesurf/wavebase (branche "make", dossier base/bass/)
+Fichiers utilisés : notes G2, A#2, C3, D3, F3, G3, D2, F2, A2, A1, C2, E2, E1, G1, B1.
+
+Traitement appliqué pour la grille Omnibasse (4 cordes x 6 frettes = 24 pads) :
+- mono, 22 050 Hz, 16 bits
+- attaque conservée, 3 s maximum, fading entrée/sortie
+- normalisation à -0,9 dBFS environ
