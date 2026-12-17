@@ -13,7 +13,7 @@ export const KONAMI_CODE = [
 ] as const
 
 /** Banque de samples utilisée pour l'easter egg (remplace les 24 samples). */
-//export const ONE_MORE_TIME_BANK = 'bass-electric'
+export const ONE_MORE_TIME_BANK = 'bass-electric'
 
 /** Tempo de « One More Time » (source : Hooktheory). */
 export const ONE_MORE_TIME_BPM = 123
