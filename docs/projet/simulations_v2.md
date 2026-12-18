@@ -2,10 +2,12 @@
 
 > **Pourquoi cette V2 ?**  
 > Dans la V1 (`simulations.md`), le modèle ne simulait qu'**une seule corde** (`x(t)` de 0 à 320 mm). Or le vrai instrument (et le simulateur web) possède **24 pads (4 cordes × 6 sections)** lus par **2 puces MPR121** (`0x5A` et `0x5B`).  
-> Cette V2 modélise le **comportement réel 2D** : le doigt a une position longitudinale `x(t)` (sur les 6 sections) **et** une position transversale `y(t)` (sur les 4 cordes), ce qui permet de simuler :
-> 1. L'activation simultanée de plusieurs pads voisins (glissement sur une corde).
-> 2. Le débordement du doigt sur une corde voisine (diaphonie sur 4,5–5 cm de large) et l'**arbitrage de la corde dominante**.
-> 3. L'interpolation barycentrique + hystérésis + calcul de fréquence identique au code Python (`touch_engine.py`).
+> Cette V2 modélise le **comportement réel 2D** : le doigt a une position longitudinale `x(t)` (sur les 6 sections) **et** une position transversale `y(t)` (sur les 4 cordes).
+>
+> **À quoi sert cette simulation ? (3 objectifs OSI)**
+> 1. **Régler les seuils et le filtre sur le Pi** : observer le signal bruité qui sort du MPR121 ($\Delta C$) pour ajuster les seuils (`touch = 12`, `release = 6`) et l'hystérésis dans `touch_engine.py` afin d'éviter les faux contacts ou les notes qui tremblent.
+> 2. **Valider le glissement et l'arbitrage** : vérifier que lorsque le doigt glisse entre deux pads (ou déborde sur une corde voisine sur 4,5–5 cm de large), le calcul sur le Pi retrouve la bonne corde et la bonne position `pos` sans saut de note.
+> 3. **Prouver la latence (< 20 ms)** : additionner les retards de la chaîne (capteur MPR121 + boucle 100 Hz du Pi + tampon audio) pour vérifier que l'instrument respecte le cahier des charges.
 
 ---
 
@@ -85,8 +87,19 @@ Sur les 6 valeurs de la corde retenue `C_row = ΔC(string_id, 1:6)` :
 
 ---
 
-## 4. Comparaison avec le site web et le backend
-Pour valider la simulation Simulink pour le dossier OSI :
-1. Lancer le backend et le frontend (`start_dev.bat` et `start_frontend.bat`).
-2. Glisser sur l'onglet **Surface de Jeu** et observer l'onglet **Capteurs MPR121** (`GET /api/calibration`).
-3. Comparer la courbe `f(t)` et les changements de section obtenus dans Simulink avec les événements `WS /ws` enregistrés dans le **Journal Direct**.
+## 5. Simulations Simulink complémentaires (pour le dossier OSI)
+
+En plus du modèle principal 24 pads, ces 3 simulations rapides permettent de justifier les choix matériels et logiciels devant le jury :
+
+### A. Immunité au bruit (doigt sec vs doigt humide)
+- **Blocs Simulink** : `Constant` ($\Delta C_{\text{sec}} = 18$, $\Delta C_{\text{humide}} = 60$) + `Band-Limited White Noise` (`bruit_std`) → `Relay` (`Switch on = 12`, `Switch off = 6`) → `Scope`.
+- **But** : montrer que l'hystérésis (`12` / `6`) supprime les rebonds et faux déclenchements même avec du bruit ou un doigt sec.
+
+### B. Modèle physique du pad capacitif (charge RC du MPR121)
+- **Blocs Simulink** : `Step` (courant constant `CDC`) → `Integrator` ($1 / (C_{\text{pad}} + C_{\text{doigt}})$) → `Scope`.
+- **But** : tracer $V(t)$ pour montrer que lorsque le doigt approche ($C_{\text{doigt}}$ augmente), la tension atteinte pendant le temps de charge `CDT` diminue, ce qui explique la baisse de `Filtered Data`.
+
+### C. Filtre passe-bas audio (Potentiomètre Filtre)
+- **Blocs Simulink** : `Chirp Signal` (balayage 50 Hz → 10 kHz) → `Transfer Fcn` (Butterworth ordre 2 avec $f_c$ variable de `200 Hz` à `8000 Hz`) → `Scope` / `Spectrum Analyzer`.
+- **But** : visualiser la coupure des harmoniques aiguës selon la position du potentiomètre Filtre (identique à `audio_engine.py`).
+
