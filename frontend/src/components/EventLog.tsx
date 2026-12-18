@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { WsEvent, TouchSource } from '../types'
+import { colors } from '../theme'
 
 const MAX_LINES = 200
 
@@ -32,6 +33,9 @@ function formatEntry(ev: WsEvent): LogEntry {
     raw = `[touch] ${ev.state} str=${ev.string} sec=${ev.section} pos=${ev.pos.toFixed(3)} pres=${ev.pressure.toFixed(2)}`
   } else if (ev.type === 'pot') {
     raw = `[pot] id=${ev.id} val=${ev.value.toFixed(3)}`
+  } else if (ev.type === 'settings') {
+    const s = ev.settings
+    raw = `[settings] ${ev.source} vol=${s.volume.toFixed(2)} fil=${s.filter.toFixed(2)} rev=${s.reverb.toFixed(2)} bank=${s.bank} key=${s.key} out=${s.audio_output ?? 'backend'}`
   } else {
     raw = JSON.stringify(ev)
   }
@@ -64,18 +68,20 @@ export default function EventLog({ lastMessage }: Props) {
     ? entries
     : entries.filter(e => e.source === filter)
 
-  const colorFor = (source: string) => {
-    if (source === 'hardware') return '#4caf50'
-    if (source === 'simulator') return '#2196f3'
-    return '#aaa'
-  }
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Contrôles */}
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 6, flexShrink: 0 }}>
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100%',
+      minHeight: 0,
+      backgroundColor: colors.surface,
+      border: `1px solid ${colors.border}`,
+      borderRadius: 10,
+      padding: 12,
+    }}>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 8, flexShrink: 0 }}>
         {(['all', 'hardware', 'simulator'] as const).map(f => (
-          <label key={f} style={{ fontSize: 12, cursor: 'pointer', color: filter === f ? '#fff' : '#888' }}>
+          <label key={f} style={{ fontSize: 12, cursor: 'pointer', color: filter === f ? colors.text : colors.muted }}>
             <input
               type="radio"
               name="log-filter"
@@ -87,7 +93,7 @@ export default function EventLog({ lastMessage }: Props) {
             {f}
           </label>
         ))}
-        <label style={{ fontSize: 12, cursor: 'pointer', color: '#aaa', marginLeft: 'auto' }}>
+        <label style={{ fontSize: 12, cursor: 'pointer', color: colors.muted, marginLeft: 'auto' }}>
           <input
             type="checkbox"
             defaultChecked
@@ -99,41 +105,44 @@ export default function EventLog({ lastMessage }: Props) {
         <button
           onClick={() => setEntries([])}
           style={{
-            fontSize: 11, padding: '2px 8px', background: '#333',
-            border: '1px solid #555', color: '#ccc', borderRadius: 4, cursor: 'pointer',
+            fontSize: 11,
+            padding: '4px 10px',
+            background: colors.surface,
+            border: `1px solid ${colors.borderStrong}`,
+            color: colors.text,
+            borderRadius: 6,
+            cursor: 'pointer',
           }}
         >
-          Clear
+          Effacer
         </button>
       </div>
 
-      {/* Log */}
       <div style={{
         flex: 1,
+        minHeight: 0,
         overflowY: 'auto',
         fontFamily: 'monospace',
         fontSize: 11,
-        background: '#111',
-        borderRadius: 4,
-        border: '1px solid #333',
-        padding: '4px 6px',
+        backgroundColor: colors.surfaceAlt,
+        borderRadius: 6,
+        border: `1px solid ${colors.border}`,
+        padding: '6px 8px',
       }}>
         {filtered.length === 0 && (
-          <div style={{ color: '#555', padding: 8 }}>Aucun événement…</div>
+          <div style={{ color: colors.faint, padding: 8 }}>Aucun événement.</div>
         )}
         {filtered.map(e => (
           <div key={e.id} style={{ lineHeight: 1.6 }}>
-            <span style={{ color: '#555' }}>{e.time} </span>
-            <span style={{ color: colorFor(e.source), minWidth: 70, display: 'inline-block' }}>
-              [{e.source}]
-            </span>{' '}
-            <span style={{ color: '#ddd' }}>{e.raw}</span>
+            <span style={{ color: colors.faint }}>{e.time} </span>
+            <span style={{ color: colors.muted, minWidth: 70, display: 'inline-block' }}>[{e.source}]</span>{' '}
+            <span style={{ color: colors.text }}>{e.raw}</span>
           </div>
         ))}
         <div ref={bottomRef} />
       </div>
 
-      <div style={{ fontSize: 10, color: '#555', marginTop: 4, textAlign: 'right' }}>
+      <div style={{ fontSize: 10, color: colors.faint, marginTop: 4, textAlign: 'right', flexShrink: 0 }}>
         {filtered.length} / {MAX_LINES} lignes
       </div>
     </div>

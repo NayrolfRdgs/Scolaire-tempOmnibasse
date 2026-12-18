@@ -62,6 +62,10 @@ ehthumbs.db
 Thumbs.db
 desktop.ini
 
+# Paramètres locaux du Raspberry Pi (générés au runtime)
+backend/settings.json
+backend/config.json
+
 # Éditeurs / IDE
 .vscode/settings.json
 .idea/

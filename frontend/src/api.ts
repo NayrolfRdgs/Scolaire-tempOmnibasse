@@ -3,9 +3,18 @@
 // ============================================================
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import type { AppConfig, AppState, CalibrationData, SamplesResponse, WsEvent } from './types'
+import type {
+  AppConfig,
+  AppState,
+  CalibrationData,
+  RuntimeSettings,
+  SamplesResponse,
+  WsEvent,
+} from './types'
 
-const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8000'
+// Même origine par défaut : le backend sert le frontend et l'API.
+// En dev, Vite proxie /api et /ws vers le backend local.
+const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 const WS_URL = BASE_URL.replace(/^http/, 'ws')
 
 // ---- REST helpers ----
@@ -28,6 +37,26 @@ export function putConfig(config: AppConfig): Promise<AppConfig> {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),
+  })
+}
+
+export function getSettings(): Promise<RuntimeSettings> {
+  return apiFetch<RuntimeSettings>('/api/settings')
+}
+
+export function putSettings(settings: RuntimeSettings): Promise<RuntimeSettings> {
+  return apiFetch<RuntimeSettings>('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  })
+}
+
+export function postSampleBank(bank: string): Promise<SamplesResponse> {
+  return apiFetch<SamplesResponse>('/api/samples', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ bank }),
   })
 }
 

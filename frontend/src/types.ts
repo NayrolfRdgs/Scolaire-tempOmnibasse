@@ -24,7 +24,25 @@ export interface PotEvent {
   t: number
 }
 
-export type WsEvent = TouchEvent | PotEvent
+export type AudioOutput = 'backend' | 'browser' | 'both'
+
+/** Réglages sonores gérés par le backend (miroir de RuntimeSettings). */
+export interface RuntimeSettings {
+  volume: number       // 0.0 - 2.0 (0 - 200 %)
+  filter: number       // 0.0 - 1.0
+  reverb: number       // 0.0 - 1.0
+  bank: string         // dossier dans backend/samples/
+  key: number          // 0 - 11 demi-tons depuis Mi
+  audio_output: AudioOutput
+}
+
+export interface SettingsEvent {
+  type: 'settings'
+  settings: RuntimeSettings
+  source: string
+}
+
+export type WsEvent = TouchEvent | PotEvent | SettingsEvent
 
 // ---- Configuration complète ----
 
@@ -72,10 +90,16 @@ export interface AppConfig {
 // ---- État serveur ----
 
 export interface AppState {
+  play_mode: string
+  scale: ScaleConfig
+  bank: string
+  settings: RuntimeSettings
+  audio: Record<string, number>
+  audio_bank: string
+  ws_clients: number
   connected_clients: number
   hardware_mode: string
-  audio_bank: string
-  play_mode: string
+  sound_output: string
 }
 
 // ---- Calibration ----
@@ -89,6 +113,8 @@ export interface CalibrationData {
 // ---- Samples ----
 
 export interface SamplesResponse {
-  bank: string
-  files: string[]  // chemins relatifs des fichiers WAV
+  banks: string[]          // banques disponibles sur le backend
+  current: string          // banque active sur le backend
+  bank: string             // alias conservé pour l'ancien lecteur
+  files: string[]          // chemins relatifs des fichiers WAV
 }

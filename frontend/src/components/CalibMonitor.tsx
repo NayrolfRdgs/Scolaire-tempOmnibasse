@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getCalibration } from '../api'
 import type { CalibrationData } from '../types'
+import { colors, fontFamily } from '../theme'
 
 const STRINGS = 4
 const SECTIONS = 6
@@ -41,89 +42,44 @@ export default function CalibMonitor() {
     }
   }, [active])
 
-  // Canal 0-23 → (string, section)
-  // string 0-1: chip A, string 2-3: chip B
-  // string 0: canaux 0-5, string 1: canaux 6-11
-  // string 2: canaux 0-5 chip B → offset 12, string 3: canaux 6-11 chip B → offset 18
   const getChannel = (s: number, sec: number): number => {
     if (s < 2) return s * 6 + sec
     return 12 + (s - 2) * 6 + sec
   }
 
-  const getMax = (ch: number): number => {
-    if (!data) return 1
-    return data.max_values?.[ch] || 100
-  }
-
-  const getValue = (ch: number): number => {
-    if (!data) return 0
-    return data.values?.[ch] ?? 0
-  }
+  const getMax = (ch: number): number => data?.max_values?.[ch] || 100
+  const getValue = (ch: number): number => data?.values?.[ch] ?? 0
 
   return (
-    <div>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-        <label style={{ fontSize: 12, color: '#aaa', cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            checked={active}
-            onChange={e => setActive(e.target.checked)}
-            style={{ marginRight: 4 }}
-          />
+    <div style={{ backgroundColor: colors.surface, border: `1px solid ${colors.border}`, borderRadius: 10, padding: 16, fontFamily }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+        <label style={{ fontSize: 12, color: colors.muted, cursor: 'pointer' }}>
+          <input type="checkbox" checked={active} onChange={e => setActive(e.target.checked)} style={{ marginRight: 4 }} />
           Polling actif
         </label>
-        {error && <span style={{ color: '#f44336', fontSize: 11 }}>{error}</span>}
-        {!error && data && <span style={{ color: '#4caf50', fontSize: 11 }}>OK</span>}
+        {error && <span style={{ color: colors.danger, fontSize: 11 }}>{error}</span>}
+        {!error && data && <span style={{ color: colors.success, fontSize: 11 }}>OK</span>}
       </div>
 
-      {/* En-tête sections */}
-      <div style={{ display: 'grid', gridTemplateColumns: '36px repeat(6, 1fr)', marginBottom: 2 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '36px repeat(6, 1fr)', marginBottom: 4 }}>
         <div />
         {Array.from({ length: SECTIONS }, (_, i) => (
-          <div key={i} style={{ textAlign: 'center', fontSize: 10, color: '#666' }}>§{i}</div>
+          <div key={i} style={{ textAlign: 'center', fontSize: 10, color: colors.faint }}>S{i}</div>
         ))}
       </div>
 
       {Array.from({ length: STRINGS }, (_, s) => (
         <div key={s} style={{ display: 'grid', gridTemplateColumns: '36px repeat(6, 1fr)', marginBottom: 4 }}>
-          <div style={{ fontSize: 11, color: '#ccc', display: 'flex', alignItems: 'center' }}>
-            {STRING_LABELS[s]}
-          </div>
+          <div style={{ fontSize: 11, color: colors.muted, display: 'flex', alignItems: 'center' }}>{STRING_LABELS[s]}</div>
           {Array.from({ length: SECTIONS }, (_, sec) => {
             const ch = getChannel(s, sec)
             const val = getValue(ch)
-            const max = getMax(ch)
-            const pct = Math.min(100, (val / max) * 100)
-            const hue = pct > 70 ? 120 : pct > 40 ? 60 : 0 // vert/jaune/rouge
+            const pct = Math.min(100, (val / getMax(ch)) * 100)
             return (
               <div key={sec} style={{ padding: '0 2px' }}>
-                <div style={{
-                  height: 32,
-                  background: '#1a1a1a',
-                  borderRadius: 3,
-                  position: 'relative',
-                  overflow: 'hidden',
-                  border: '1px solid #333',
-                }}>
-                  <div style={{
-                    position: 'absolute',
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: `${pct}%`,
-                    background: `hsl(${hue}, 70%, 45%)`,
-                    transition: 'height 0.08s, background 0.08s',
-                  }} />
-                  <div style={{
-                    position: 'absolute',
-                    inset: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 9,
-                    fontFamily: 'monospace',
-                    color: pct > 50 ? '#000' : '#888',
-                  }}>
+                <div style={{ height: 32, background: colors.surfaceAlt, borderRadius: 4, position: 'relative', overflow: 'hidden', border: `1px solid ${colors.border}` }}>
+                  <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: `${pct}%`, background: colors.primary }} />
+                  <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontFamily: 'monospace', color: colors.text }}>
                     {val}
                   </div>
                 </div>

@@ -5,6 +5,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TouchEvent as OmniTouchEvent, WsEvent } from '../types'
 import { browserSynth, SOUND_BANKS } from '../audioSynthesizer'
+import { useInstrumentSettings } from '../instrumentSettings'
+import { colors } from '../theme'
 import {
   BANK_CHANGE_EVENT,
   KonamiDetector,
@@ -68,8 +70,30 @@ interface Props {
 }
 
 export default function TouchGrid({ sendEvent, lastMessage }: Props) {
+  const { audio_output } = useInstrumentSettings()
   const [activePads, setActivePads] = useState<Set<string>>(new Set())
   const [konamiPlaying, setKonamiPlaying] = useState(false)
+
+  // Le backend joue par défaut. Le synthé local ne sert que de test, ou en
+  // complément si l'option « both » est choisie. On garde un ref pour que les
+  // gestionnaires (pointers, clavier, WebSocket) ne captent pas une valeur périmée.
+  const playLocalRef = useRef(audio_output !== 'backend')
+  useEffect(() => {
+    playLocalRef.current = audio_output !== 'backend'
+    if (audio_output === 'backend') browserSynth.allNotesOff()
+  }, [audio_output])
+
+  const localNoteOn = useCallback((string: number, section: number, voiceId: string) => {
+    if (playLocalRef.current) browserSynth.noteOn(string, section, voiceId)
+  }, [])
+
+  const localNoteSlide = useCallback((string: number, section: number, voiceId: string) => {
+    if (playLocalRef.current) browserSynth.noteSlide(string, section, voiceId)
+  }, [])
+
+  const localNoteOff = useCallback((voiceId: string) => {
+    if (playLocalRef.current) browserSynth.noteOff(voiceId)
+  }, [])
 
   // Un pavé peut être maintenu par plusieurs sources en même temps
   // (un doigt + une touche clavier + le matériel, par exemple).
@@ -97,7 +121,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
     setActivePads(new Set(heldPadsRef.current.keys()))
   }, [])
 
-  // Événements reçus depuis le WebSocket (Hardware Pi)
+  // Événements reçus depuis le WebSocket (matériel)
   useEffect(() => {
     if (!lastMessage || lastMessage.type !== 'touch') return
     const ev = lastMessage as OmniTouchEvent
@@ -109,14 +133,14 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
       if (previous && previous !== key) releasePad(previous, voiceId)
       holdPad(key, voiceId)
       hardwarePadRef.current.set(ev.string, key)
-      browserSynth.noteSlide(ev.string, ev.section + (ev.pos ?? 0.5), voiceId)
+      localNoteSlide(ev.string, ev.section + (ev.pos ?? 0.5), voiceId)
     } else {
       const previous = hardwarePadRef.current.get(ev.string)
       if (previous) releasePad(previous, voiceId)
       hardwarePadRef.current.delete(ev.string)
-      browserSynth.noteOff(voiceId)
+      localNoteOff(voiceId)
     }
-  }, [lastMessage, holdPad, releasePad])
+  }, [lastMessage, holdPad, releasePad, localNoteSlide, localNoteOff])
 
   // Détection robuste des coordonnées même lors du glissement dans les marges ou entre touches
   const getCellFromPoint = (clientX: number, clientY: number) => {
@@ -164,7 +188,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
       voiceId,
     })
     holdPad(padKey(cell.stringIdx, cell.sectionIdx), voiceId)
-    browserSynth.noteOn(cell.stringIdx, cell.fractionalSection, voiceId)
+    localNoteOn(cell.stringIdx, cell.fractionalSection, voiceId)
 
     sendEvent({
       type: 'touch',
@@ -180,10 +204,52 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
 
   const handlePointerMove = (e: React.PointerEvent) => {
     const previous = pointersRef.current.get(e.pointerId)
-    if (!previous) return
-
     const cell = getCellFromPoint(e.clientX, e.clientY)
-    if (!cell) return
+
+    // Hors d'une touche (marge, interstice) : on relâche immédiatement la note.
+    if (!cell) {
+      if (previous) {
+        pointersRef.current.delete(e.pointerId)
+        localNoteOff(previous.voiceId)
+        releasePad(padKey(previous.string, previous.section), previous.voiceId)
+        sendEvent({
+          type: 'touch',
+          state: 'up',
+          string: previous.string,
+          section: previous.section,
+          pos: previous.pos,
+          pressure: 0.0,
+          source: 'simulator',
+          t: Date.now() / 1000,
+        })
+      }
+      return
+    }
+
+    // Ré-entrée sur une touche alors que le pointeur est toujours capturé.
+    if (!previous) {
+      if (!(e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) return
+      const voiceId = `pointer:${e.pointerId}`
+      pointersRef.current.set(e.pointerId, {
+        string: cell.stringIdx,
+        section: cell.sectionIdx,
+        pos: cell.pos,
+        voiceId,
+      })
+      holdPad(padKey(cell.stringIdx, cell.sectionIdx), voiceId)
+      localNoteOn(cell.stringIdx, cell.fractionalSection, voiceId)
+      sendEvent({
+        type: 'touch',
+        state: 'down',
+        string: cell.stringIdx,
+        section: cell.sectionIdx,
+        pos: cell.pos,
+        pressure: 1.0,
+        source: 'simulator',
+        t: Date.now() / 1000,
+      })
+      return
+    }
 
     if (previous.string !== cell.stringIdx || previous.section !== cell.sectionIdx) {
       // Changement de frette ou de corde : on déplace la voix de CE doigt seulement.
@@ -195,7 +261,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
         pos: cell.pos,
         voiceId: previous.voiceId,
       })
-      browserSynth.noteOn(cell.stringIdx, cell.fractionalSection, previous.voiceId)
+      localNoteOn(cell.stringIdx, cell.fractionalSection, previous.voiceId)
 
       sendEvent({
         type: 'touch',
@@ -210,7 +276,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
     } else {
       // Glissement continu à l'intérieur de la même touche
       pointersRef.current.set(e.pointerId, { ...previous, pos: cell.pos })
-      browserSynth.noteSlide(cell.stringIdx, cell.fractionalSection, previous.voiceId)
+      localNoteSlide(cell.stringIdx, cell.fractionalSection, previous.voiceId)
 
       sendEvent({
         type: 'touch',
@@ -230,7 +296,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
     if (!previous) return
     pointersRef.current.delete(e.pointerId)
 
-    browserSynth.noteOff(previous.voiceId)
+    localNoteOff(previous.voiceId)
     releasePad(padKey(previous.string, previous.section), previous.voiceId)
     sendEvent({
       type: 'touch',
@@ -251,7 +317,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
 
     // Un "appui" virtuel : même chemin que la souris / le clavier.
     const virtualDown = (string: number, section: number, voiceId: string) => {
-      browserSynth.noteOn(string, section + 0.5, voiceId)
+      localNoteOn(string, section + 0.5, voiceId)
       holdPad(padKey(string, section), voiceId)
       sendEvent({
         type: 'touch', state: 'down', string, section,
@@ -260,7 +326,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
     }
 
     const virtualUp = (string: number, section: number, voiceId: string) => {
-      browserSynth.noteOff(voiceId)
+      localNoteOff(voiceId)
       releasePad(padKey(string, section), voiceId)
       sendEvent({
         type: 'touch', state: 'up', string, section,
@@ -290,7 +356,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
 
       // Le code change de sample et "clique" les pavés tout seul.
       const previousCutoff = browserSynth.filterCutoff
-      browserSynth.setBank(ONE_MORE_TIME_BANK)
+      if (playLocalRef.current) browserSynth.setBank(ONE_MORE_TIME_BANK)
       window.dispatchEvent(new CustomEvent(BANK_CHANGE_EVENT, { detail: ONE_MORE_TIME_BANK }))
 
       const bankIdx = SOUND_BANKS.findIndex(b => b.id === ONE_MORE_TIME_BANK)
@@ -319,13 +385,18 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
           }
 
           // Faux effet "wah-wah" synchronisé, comme le pédale du morceau.
-          browserSynth.setFilter(0.45 + 0.3 * Math.abs(Math.sin(index * Math.PI / 4)))
+          // Uniquement audible quand le navigateur participe à la sortie.
+          if (playLocalRef.current) {
+            browserSynth.setFilter(0.45 + 0.3 * Math.abs(Math.sin(index * Math.PI / 4)))
+          }
         },
         () => {
           state.stop = null
           stopKonami()
-          const restored = Math.log(previousCutoff / 150) / Math.log(60)
-          browserSynth.setFilter(Math.max(0, Math.min(1, restored)))
+          if (playLocalRef.current) {
+            const restored = Math.log(previousCutoff / 150) / Math.log(60)
+            browserSynth.setFilter(Math.max(0, Math.min(1, restored)))
+          }
         },
         250,
       )
@@ -358,7 +429,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
         pressed.add(k)
         const voiceId = `key:${k}`
         holdPad(padKey(mapping.string, mapping.section), voiceId)
-        browserSynth.noteOn(mapping.string, mapping.section + 0.5, voiceId)
+        localNoteOn(mapping.string, mapping.section + 0.5, voiceId)
         sendEvent({
           type: 'touch',
           state: 'down',
@@ -379,7 +450,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
       pressed.delete(k)
       const voiceId = `key:${k}`
       releasePad(padKey(mapping.string, mapping.section), voiceId)
-      browserSynth.noteOff(voiceId)
+      localNoteOff(voiceId)
       sendEvent({
         type: 'touch',
         state: 'up',
@@ -399,7 +470,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
         if (!mapping) continue
         const voiceId = `key:${k}`
         releasePad(padKey(mapping.string, mapping.section), voiceId)
-        browserSynth.noteOff(voiceId)
+        localNoteOff(voiceId)
         sendEvent({
           type: 'touch', state: 'up', string: mapping.string, section: mapping.section,
           pos: 0.5, pressure: 0.0, source: 'simulator', t: Date.now() / 1000,
@@ -422,7 +493,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
       }
       releaseKonamiPads()
     }
-  }, [sendEvent, holdPad, releasePad])
+  }, [sendEvent, holdPad, releasePad, localNoteOn, localNoteOff])
 
   return (
     <div style={{
@@ -444,11 +515,11 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
           gap: 12,
           padding: '10px 18px',
           borderRadius: 12,
-          color: '#ffffff',
-          background: 'linear-gradient(90deg, #1e3a8a, #7c3aed, #db2777)',
-          boxShadow: '0 6px 18px rgba(124, 58, 237, 0.25)',
+          color: colors.text,
+          background: colors.surfaceAlt,
+          border: `1px solid ${colors.border}`,
         }}>
-          <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.1em' }}>🎁 CODE KONAMI</span>
+          <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.1em' }}>CODE KONAMI</span>
           <strong style={{ fontSize: 14 }}>Daft Punk — One More Time</strong>
           <span style={{ fontSize: 11, opacity: 0.9 }}>
             Sample : {SOUND_BANKS.find(b => b.id === ONE_MORE_TIME_BANK)?.name}
@@ -465,7 +536,7 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
         onLostPointerCapture={handlePointerUp}
         style={{
           touchAction: 'none',
-          cursor: 'grab',
+          cursor: 'default',
           backgroundColor: '#ffffff',
           borderRadius: 16,
           padding: 24,
@@ -540,8 +611,8 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
                     data-section={sectionIdx}
                     style={{
                       height: 64,
-                      backgroundColor: isActive ? '#2563eb' : '#f8fafc',
-                      border: isActive ? '2px solid #1d4ed8' : '1px solid #cbd5e1',
+                      backgroundColor: isActive ? colors.primary : colors.surfaceAlt,
+                      border: isActive ? `2px solid ${colors.primaryHover}` : `1px solid ${colors.border}`,
                       borderRadius: 12,
                       display: 'flex',
                       flexDirection: 'column',
@@ -549,22 +620,20 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
                       justifyContent: 'center',
                       transition: 'background-color 0.05s ease, transform 0.05s ease, box-shadow 0.05s ease',
                       transform: isActive ? 'scale(0.96)' : 'scale(1)',
-                      boxShadow: isActive
-                        ? '0 0 20px rgba(37, 99, 235, 0.45)'
-                        : '0 1px 2px rgba(0,0,0,0.03)',
+                      boxShadow: 'none',
                     }}
                   >
                     <span style={{
                       fontSize: 14,
                       fontWeight: 700,
-                      color: isActive ? '#ffffff' : '#334155',
+                      color: isActive ? '#ffffff' : colors.text,
                       pointerEvents: 'none',
                     }}>
-                      §{sectionIdx + 1}
+                      {sectionIdx + 1}
                     </span>
                     <span style={{
                       fontSize: 10,
-                      color: isActive ? '#93c5fd' : '#94a3b8',
+                      color: isActive ? '#e5e7eb' : colors.faint,
                       fontWeight: 600,
                       marginTop: 2,
                       pointerEvents: 'none',
@@ -591,12 +660,12 @@ export default function TouchGrid({ sendEvent, lastMessage }: Props) {
         fontSize: 12,
         color: '#64748b',
       }}>
-        <span style={{ fontWeight: 600, color: '#334155' }}>⌨️ Raccourcis clavier :</span>
+        <span style={{ fontWeight: 600, color: '#334155' }}>Raccourcis clavier :</span>
         <span><strong>G2 :</strong> 3, 4, 5, 6, 7, 8</span>
         <span><strong>D2 :</strong> E, R, T, Y, U, I</span>
         <span><strong>A1 :</strong> S, D, F, G, H, J</span>
         <span><strong>E1 :</strong> W, X, C, V, B, N</span>
-        <span title="Essayez, ça vaut le coup 🎁"><strong>Code secret :</strong> ↑↑↓↓←→←→ B A</span>
+        <span title="Essayez"><strong>Code secret :</strong> Haut Haut Bas Bas Gauche Droite Gauche Droite B A</span>
       </div>
 
     </div>

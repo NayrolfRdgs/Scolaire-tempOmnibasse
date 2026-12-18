@@ -93,7 +93,7 @@ export default function WebAudioPlayer({ lastMessage }: Props) {
           }
         })
       )
-      setStatus(`${loaded}/${resp.files.length} samples chargés ✓`)
+      setStatus(`${loaded}/${resp.files.length} samples chargés `)
     } catch {
       setStatus('Erreur chargement samples (backend hors-ligne ?)')
     }
@@ -217,7 +217,7 @@ export default function WebAudioPlayer({ lastMessage }: Props) {
             fontWeight: 'bold',
           }}
         >
-          {enabled ? '⏹ Stop' : '▶ Activer'}
+          {enabled ? ' Stop' : ' Activer'}
         </button>
         <span style={{ fontSize: 11, color: '#888' }}>Banque: <strong style={{ color: '#ccc' }}>{bankName}</strong></span>
       </div>
@@ -234,7 +234,7 @@ export default function WebAudioPlayer({ lastMessage }: Props) {
 
       {!enabled && (
         <div style={{ fontSize: 11, color: '#555', marginTop: 8 }}>
-          ⚠ Cliquer Activer pour initialiser l'AudioContext (requis par le navigateur)
+           Cliquer Activer pour initialiser l'AudioContext (requis par le navigateur)
         </div>
       )}
     </div>

@@ -23,7 +23,8 @@ backend/
 │       ├── 0.wav        # Sample section 0
 │       ├── 1.wav        # …
 │       └── 5.wav
-└── config.json          # Configuration persistée (créé au premier démarrage)
+├── config.json          # Configuration persistée (créé au premier démarrage)
+└── settings.json        # Réglages sonores persistés (créé au premier démarrage)
 ```
 
 ## Installation
@@ -62,10 +63,15 @@ La documentation Swagger est sur `http://localhost:8000/docs`.
 |---------|-------------------|------------------------------------------|
 | GET     | `/api/config`     | Configuration courante                   |
 | PUT     | `/api/config`     | Mise à jour + application à chaud        |
+| GET     | `/api/settings`   | Réglages sonores (source de vérité)      |
+| PUT     | `/api/settings`   | Mise à jour + persistance + broadcast    |
 | GET     | `/api/state`      | État runtime (mode, gamme, clients WS)   |
 | GET     | `/api/calibration`| Valeurs brutes hardware instantanées     |
 | GET     | `/api/samples`    | Liste des banques de samples             |
 | POST    | `/api/samples`    | Changer de banque active `{"bank":"…"}`  |
+
+`PUT /api/settings` accepte `volume`, `filter`, `reverb`, `bank`, `key` et `audio_output`.
+`audio_output` vaut **`backend` par défaut** (le son est produit par le backend), `browser` pour un test local sans matériel, ou `both` pour entendre les deux. Les réglages sont enregistrés dans `backend/settings.json` et diffusés à tous les clients connectés via WebSocket.
 
 ## WebSocket
 

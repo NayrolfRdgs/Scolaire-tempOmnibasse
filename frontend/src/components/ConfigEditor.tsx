@@ -5,25 +5,26 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getConfig, putConfig } from '../api'
 import type { AppConfig } from '../types'
+import { colors } from '../theme'
 
 export default function ConfigEditor() {
   const [text, setText] = useState<string>('')
   const [status, setStatus] = useState<string>('Chargement…')
-  const [statusColor, setStatusColor] = useState<string>('#888')
+  const [statusColor, setStatusColor] = useState<string>(colors.muted)
   const [loading, setLoading] = useState(false)
 
   const load = useCallback(async () => {
     setStatus('Chargement…')
-    setStatusColor('#888')
+    setStatusColor(colors.muted)
     try {
       const cfg = await getConfig()
       setText(JSON.stringify(cfg, null, 2))
-      setStatus('Chargé ✓')
-      setStatusColor('#4caf50')
+      setStatus('Chargé.')
+      setStatusColor(colors.success)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       setStatus(`Erreur: ${msg}`)
-      setStatusColor('#f44336')
+      setStatusColor(colors.danger)
     }
   }, [])
 
@@ -32,24 +33,23 @@ export default function ConfigEditor() {
   const apply = async () => {
     setLoading(true)
     setStatus('Envoi…')
-    setStatusColor('#888')
+    setStatusColor(colors.muted)
     try {
       let parsed: AppConfig
       try {
         parsed = JSON.parse(text) as AppConfig
       } catch {
         setStatus('JSON invalide')
-        setStatusColor('#f44336')
+        setStatusColor(colors.danger)
         setLoading(false)
         return
       }
       const result = await putConfig(parsed)
       setText(JSON.stringify(result, null, 2))
-      setStatus('Appliqué ✓')
-      setStatusColor('#4caf50')
+      setStatus('Appliqué.')
+      setStatusColor(colors.success)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      // Essayer d'extraire l'erreur Pydantic
       let detail = msg
       try {
         const match = msg.match(/HTTP \d+: (.+)/)
@@ -59,21 +59,36 @@ export default function ConfigEditor() {
         }
       } catch { /* ignore */ }
       setStatus(`Erreur:\n${detail}`)
-      setStatusColor('#f44336')
+      setStatusColor(colors.danger)
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 6 }}>
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100%',
+      minHeight: 0,
+      gap: 8,
+      backgroundColor: colors.surface,
+      border: `1px solid ${colors.border}`,
+      borderRadius: 10,
+      padding: 12,
+    }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
         <button
           onClick={() => void load()}
           disabled={loading}
           style={{
-            fontSize: 12, padding: '3px 10px', background: '#333',
-            border: '1px solid #555', color: '#ccc', borderRadius: 4, cursor: 'pointer',
+            fontSize: 12,
+            padding: '6px 12px',
+            background: colors.surface,
+            border: `1px solid ${colors.borderStrong}`,
+            color: colors.text,
+            borderRadius: 6,
+            cursor: 'pointer',
           }}
         >
           Recharger
@@ -82,8 +97,13 @@ export default function ConfigEditor() {
           onClick={() => void apply()}
           disabled={loading}
           style={{
-            fontSize: 12, padding: '3px 10px', background: '#1565c0',
-            border: 'none', color: '#fff', borderRadius: 4, cursor: 'pointer',
+            fontSize: 12,
+            padding: '6px 12px',
+            background: colors.primary,
+            border: 'none',
+            color: '#fff',
+            borderRadius: 6,
+            cursor: 'pointer',
           }}
         >
           Appliquer
@@ -99,15 +119,19 @@ export default function ConfigEditor() {
         spellCheck={false}
         style={{
           flex: 1,
+          minHeight: 0,
+          width: '100%',
           fontFamily: 'monospace',
           fontSize: 12,
-          background: '#111',
-          color: '#d4d4d4',
-          border: '1px solid #333',
-          borderRadius: 4,
-          padding: 8,
+          lineHeight: 1.5,
+          background: colors.surfaceAlt,
+          color: colors.text,
+          border: `1px solid ${colors.border}`,
+          borderRadius: 6,
+          padding: 10,
           resize: 'none',
           outline: 'none',
+          boxSizing: 'border-box',
         }}
       />
     </div>

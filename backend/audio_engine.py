@@ -87,8 +87,10 @@ class AudioEngine:
 
     def __init__(self, samples_dir: Optional[Path] = None) -> None:
         self._samples_dir = samples_dir or SAMPLES_DIR
-        # bank_name → {section_index: np.ndarray float32}
+        # Banque courante : un sample par section (format historique) et/ou
+        # un sample par pad (corde, section) pour les banques 24 fichiers.
         self._bank: dict[int, np.ndarray] = {}
+        self._bank_by_string: dict[tuple[int, int], np.ndarray] = {}
         self._bank_name: str = ""
         self._bank_sample_rate: int = SAMPLE_RATE
 
@@ -121,26 +123,51 @@ class AudioEngine:
 
     def load_bank(self, bank_name: str) -> None:
         """
-        Charge tous les WAV de samples/<bank_name>/ en RAM numpy float32.
-        Les fichiers sont nommés 0.wav à 5.wav (une par section).
-        Si le fichier n'existe pas, la section est silencieuse.
+        Charge les WAV de samples/<bank_name>/ en RAM float32.
+
+        Deux formats sont acceptés :
+          - 24 fichiers `corde_section.wav` (ex: 0_3.wav) → un sample par pad ;
+          - 6 fichiers `0.wav` à `5.wav` → un sample par section (historique).
         """
+        import re  # stdlib
         import wave  # stdlib
 
         bank_path = self._samples_dir / bank_name
         new_bank: dict[int, np.ndarray] = {}
+        new_bank_by_string: dict[tuple[int, int], np.ndarray] = {}
 
         if not bank_path.exists():
             logger.warning(f"Banque introuvable : {bank_path}. Sons silencieux.")
-            self._bank = new_bank
-            self._bank_name = bank_name
+            with self._lock:
+                self._bank = new_bank
+                self._bank_by_string = new_bank_by_string
+                self._bank_name = bank_name
             return
 
-        for section_idx in range(6):
-            wav_path = bank_path / f"{section_idx}.wav"
-            if not wav_path.exists():
-                logger.debug(f"Sample manquant : {wav_path}")
-                continue
+        pattern = re.compile(r"^(\d+)_(\d+)\.wav$")
+        files = sorted(
+            (
+                path for path in bank_path.iterdir()
+                if path.is_file() and pattern.match(path.name)
+            ),
+            key=lambda path: path.name,
+        )
+        # Format historique : 0.wav ... 5.wav
+        if not files:
+            files = [
+                bank_path / f"{section_idx}.wav"
+                for section_idx in range(6)
+                if (bank_path / f"{section_idx}.wav").exists()
+            ]
+
+        for wav_path in files:
+            match = pattern.match(wav_path.name)
+            if match:
+                string_idx = int(match.group(1))
+                section_idx = int(match.group(2))
+            else:
+                string_idx = -1
+                section_idx = int(wav_path.stem)
             try:
                 with wave.open(str(wav_path)) as wf:
                     n_channels = wf.getnchannels()
@@ -176,18 +203,23 @@ class AudioEngine:
                         pcm,
                     ).astype(np.float32)
 
-                new_bank[section_idx] = pcm
+                if string_idx >= 0:
+                    new_bank_by_string[(string_idx, section_idx)] = pcm
+                else:
+                    new_bank[section_idx] = pcm
                 self._bank_sample_rate = SAMPLE_RATE
-                logger.info(f"Sample chargé : {wav_path.name} ({len(pcm)} frames)")
+                logger.debug(f"Sample chargé : {wav_path.name} ({len(pcm)} frames)")
 
             except Exception as exc:
                 logger.error(f"Erreur chargement {wav_path}: {exc}")
 
         with self._lock:
             self._bank = new_bank
+            self._bank_by_string = new_bank_by_string
             self._bank_name = bank_name
 
-        logger.info(f"Banque '{bank_name}' chargée — {len(new_bank)} samples.")
+        total = len(new_bank_by_string) + len(new_bank)
+        logger.info(f"Banque '{bank_name}' chargée — {total} samples.")
 
     # ------------------------------------------------------------------
     # Lecture
@@ -212,9 +244,13 @@ class AudioEngine:
         :param source_freq: fréquence de référence du sample (None = pas de shift)
         """
         with self._lock:
-            raw_sample = self._bank.get(section)
+            # Les banques 24 fichiers ont un sample par corde/section ;
+            # les anciennes banques 6 fichiers ont un sample par section.
+            raw_sample = self._bank_by_string.get((string_id, section))
             if raw_sample is None:
-                return  # Pas de sample pour cette section
+                raw_sample = self._bank.get(section)
+            if raw_sample is None:
+                return  # Pas de sample pour ce pad
 
             # Pitch-shift par resampling
             if target_freq and source_freq and _SCIPY_AVAILABLE and target_freq != source_freq:
@@ -265,12 +301,35 @@ class AudioEngine:
         :param value: valeur normalisée [0.0, 1.0]
         """
         if param_id == "volume":
-            self._volume = max(0.0, min(1.0, value))
+            # 2.0 = 200 % : le master est soft-clippé par tanh dans le callback.
+            self._volume = max(0.0, min(2.0, value))
         elif param_id == "filter":
             self._filter_cutoff = max(0.0, min(1.0, value))
             self._update_filter()
         elif param_id == "reverb":
             self._reverb_mix = max(0.0, min(1.0, value))
+
+    # ------------------------------------------------------------------
+    # Lecture des paramètres (état exposé au web)
+    # ------------------------------------------------------------------
+
+    @property
+    def bank_name(self) -> str:
+        """Nom de la banque actuellement chargée."""
+        return self._bank_name
+
+    def get_params(self) -> dict[str, float]:
+        """Retourne les paramètres audio courants du moteur."""
+        return {
+            "volume": self._volume,
+            "filter": self._filter_cutoff,
+            "reverb": self._reverb_mix,
+        }
+
+    def has_pad_sample(self, string_id: int, section: int) -> bool:
+        """Vrai si la banque contient un sample dédié à ce pad (corde, section)."""
+        with self._lock:
+            return (string_id, section) in self._bank_by_string
 
     # ------------------------------------------------------------------
     # Filtre IIR

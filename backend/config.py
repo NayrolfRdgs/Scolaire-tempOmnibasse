@@ -76,6 +76,41 @@ class SamplesConfig(BaseModel):
     bank: str = Field("bass-default", description="Nom du dossier dans samples/")
 
 
+class RuntimeSettings(BaseModel):
+    """
+    Réglages sonores runtime, possédés par le backend.
+
+    Ils sont persistés dans settings.json, appliqués à AudioEngine et
+    modifiables depuis la page Accueil du web. Le navigateur n'est qu'un
+    client : la valeur stockée dans le backend fait toujours foi.
+    """
+
+    volume: float = Field(
+        0.6, ge=0.0, le=2.0,
+        description="Volume général (0.0 à 2.0, soit 0 à 200 %)",
+    )
+    filter: float = Field(
+        0.85, ge=0.0, le=1.0,
+        description="Filtre passe-bas normalisé (0.0 à 1.0)",
+    )
+    reverb: float = Field(
+        0.2, ge=0.0, le=1.0,
+        description="Ambiance / reverb normalisée (0.0 à 1.0)",
+    )
+    bank: str = Field(
+        "rhodes-mark1",
+        description="Banque de samples active (dossier dans samples/)",
+    )
+    key: int = Field(
+        0, ge=0, le=11,
+        description="Transposition en demi-tons depuis Mi (0 à 11)",
+    )
+    audio_output: Literal["backend", "browser", "both"] = Field(
+        "backend",
+        description="Sortie audio : backend, navigateur ou les deux",
+    )
+
+
 class AppConfig(BaseModel):
     """Configuration principale de l'application Omnibasse."""
     schema_version: int = Field(1, frozen=True)
